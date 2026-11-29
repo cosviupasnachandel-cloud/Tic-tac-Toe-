@@ -1,0 +1,301 @@
+
+<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Online Tic Tac Toe</title>
+
+<style>
+body {
+  text-align: center;
+  font-family: Arial;
+  background: #fce4ec;
+  color: #880e4f;
+}
+h1 { margin-top: 25px; }
+
+input, button {
+  padding: 12px;
+  margin: 8px;
+  border: none;
+  border-radius: 8px;
+  font-size: 16px;
+}
+
+button {
+  background: #ad1457;
+  color: white;
+}
+
+.board {
+  display: grid;
+  grid-template-columns: repeat(3, 90px);
+  gap: 7px;
+  justify-content: center;
+  margin: 25px auto;
+}
+
+.cell {
+  width: 90px;
+  height: 90px;
+  font-size: 35px;
+  background: white;
+  color: #ad1457;
+  border: 2px solid #ad1457;
+  border-radius: 10px;
+}
+</style>
+</head>
+
+<body>
+
+<h1>Online Tic Tac Toe</h1>
+
+<input id="room" placeholder="Enter Room Code">
+
+<br>
+
+<button onclick="createRoom()">Create Room</button>
+<button onclick="joinRoom()">Join Room</button>
+
+<h3 id="status">Connecting...</h3>
+
+<div class="board" id="board"></div>
+
+<script type="module">
+
+import { initializeApp } from
+"https://www.gstatic.com/firebasejs/11.0.1/firebase-app.js";
+
+import {
+ getDatabase, ref, set, get, onValue,
+ update, runTransaction
+} from
+"https://www.gstatic.com/firebasejs/11.0.1/firebase-database.js";
+
+import {
+ getAuth, signInAnonymously
+} from
+"https://www.gstatic.com/firebasejs/11.0.1/firebase-auth.js";
+
+// YOUR FIREBASE CONFIG
+const firebaseConfig = {
+  apiKey: "AIzaSyDQs5lu4gUwvRXC3Kbb6DfzLd-xNgZ1ENc",
+  authDomain: "tic-tac-toe-5f0a0.firebaseapp.com",
+  databaseURL: "https://tic-tac-toe-5f0a0-default-rtdb.firebaseio.com",
+  projectId: "tic-tac-toe-5f0a0",
+  storageBucket: "tic-tac-toe-5f0a0.firebasestorage.app",
+  messagingSenderId: "1056542571173",
+  appId: "1:1056542571173:web:fe839d1a435b2df47f2b4c",
+  measurementId: "G-T6X8V1HPXL"
+};
+const app = initializeApp(firebaseConfig);
+const db = getDatabase(app);
+const auth = getAuth(app);
+
+let roomCode = "";
+let player = "";
+let gameData = null;
+let gameListener = null;
+
+const board = document.getElementById("board");
+
+for(let i = 0; i < 9; i++) {
+  let cell = document.createElement("button");
+  cell.className = "cell";
+  cell.onclick = () => makeMove(i);
+  board.appendChild(cell);
+}
+
+// Anonymous Login
+try {
+  await signInAnonymously(auth);
+  document.getElementById("status").innerText =
+    "Connected! Create or Join Room";
+} catch(error) {
+  document.getElementById("status").innerText =
+    "Login Error: " + error.message;
+}
+
+// CREATE ROOM
+async function createRoom() {
+
+  if(!auth.currentUser) {
+    alert("Please wait for connection");
+    return;
+  }
+
+  roomCode = Math.random().toString(36)
+    .substring(2,8).toUpperCase();
+
+  player = "X";
+
+  await set(ref(db,"games/"+roomCode), {
+    board: ["","","","","","","","",""],
+    turn: "X",
+    status: "waiting",
+    winner: "",
+    hostUid: auth.currentUser.uid,
+    guestUid: ""
+  });
+
+  document.getElementById("room").value = roomCode;
+
+  document.getElementById("status").innerText =
+    "Room Code: " + roomCode + " | You are X";
+
+  listenGame();
+}
+
+// JOIN ROOM
+async function joinRoom() {
+
+  if(!auth.currentUser) {
+    alert("Please wait for connection");
+    return;
+  }
+
+  roomCode = document.getElementById("room")
+    .value.trim().toUpperCase();
+
+  if(!roomCode) {
+    alert("Enter Room Code");
+    return;
+  }
+
+  const roomRef = ref(db,"games/"+roomCode);
+
+  try {
+    const result = await runTransaction(roomRef, data => {
+
+      if(!data || data.status !== "waiting"
+        || data.guestUid) {
+        return;
+      }
+
+      if(data.hostUid === auth.currentUser.uid) {
+        return;
+      }
+
+      data.guestUid = auth.currentUser.uid;
+      data.status = "playing";
+
+      return data;
+    });
+
+    if(!result.committed) {
+      alert("Room not available");
+      return;
+    }
+
+    player = "O";
+
+    document.getElementById("status").innerText =
+      "Joined Room! You are O";
+
+    listenGame();
+
+  } catch(error) {
+    alert("Join Error: " + error.message);
+  }
+}
+
+// LIVE GAME
+function listenGame() {
+
+  if(gameListener) {
+    gameListener();
+  }
+
+  gameListener = onValue(ref(db,"games/"+roomCode), snapshot => {
+
+    if(!snapshot.exists()) return;
+
+    gameData = snapshot.val();
+
+    gameData.board.forEach((value,i) => {
+      board.children[i].innerText = value;
+    });
+
+    if(gameData.winner) {
+      document.getElementById("status").innerText =
+        "Winner: " + gameData.winner;
+
+    } else if(gameData.status === "finished") {
+      document.getElementById("status").innerText =
+        "Game Draw!";
+
+    } else if(gameData.status === "waiting") {
+      document.getElementById("status").innerText =
+        "Waiting for Player O...";
+
+    } else {
+      document.getElementById("status").innerText =
+        "You are " + player + " | Turn: " + gameData.turn;
+    }
+  });
+}
+
+// MAKE MOVE
+async function makeMove(i) {
+
+  if(!gameData || gameData.status !== "playing") return;
+
+  if(gameData.turn !== player ||
+     gameData.board[i] !== "") return;
+
+  const uid = auth.currentUser.uid;
+
+  try {
+    await runTransaction(ref(db,"games/"+roomCode), data => {
+
+      if(!data || data.status !== "playing") return;
+
+      if(data.turn !== player) return;
+
+      if(data.board[i] !== "") return;
+
+      if(player === "X" && data.hostUid !== uid) return;
+      if(player === "O" && data.guestUid !== uid) return;
+
+      let newBoard = [...data.board];
+      newBoard[i] = player;
+
+      const wins = [
+        [0,1,2],[3,4,5],[6,7,8],
+        [0,3,6],[1,4,7],[2,5,8],
+        [0,4,8],[2,4,6]
+      ];
+
+      let winner = "";
+
+      if(wins.some(line =>
+        line.every(n => newBoard[n] === player)
+      )) {
+        winner = player;
+      }
+
+      data.board = newBoard;
+      data.winner = winner;
+
+      if(winner || newBoard.every(x => x !== "")) {
+        data.status = "finished";
+      } else {
+        data.turn = player === "X" ? "O" : "X";
+      }
+
+      return data;
+    });
+
+  } catch(error) {
+    alert("Move Error: " + error.message);
+  }
+}
+
+// CONNECT BUTTONS
+window.createRoom = createRoom;
+window.joinRoom = joinRoom;
+
+</script>
+</body>
+</html>
